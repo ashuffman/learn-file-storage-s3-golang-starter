@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,6 +54,7 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 		respondWithError(w, http.StatusInternalServerError, "Error reading file", err)
 		return
 	}
+	imageString := base64.StdEncoding.EncodeToString(imageBytes)
 
 	video, err := cfg.db.GetVideo(videoID)
 	if err != nil {
@@ -63,13 +65,7 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	newThumbnail := thumbnail{
-		data:      imageBytes,
-		mediaType: mediaType,
-	}
-
-	videoThumbnails[videoID] = newThumbnail
-	thumbnailURL := (thumbnailsURLPrefix + videoIDString)
+	thumbnailURL := fmt.Sprintf("data:%v;base64,%v", mediaType, imageString)
 	video.ThumbnailURL = &thumbnailURL
 
 	err = cfg.db.UpdateVideo(video)
