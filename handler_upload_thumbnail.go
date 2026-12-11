@@ -64,7 +64,7 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		respondWithError(w, http.StatusBadRequest, "Couldn't parse media type", err)
 		return
-	} else if mediaType != "image/jpeg" || mediaType != "image/png" {
+	} else if mediaType != "image/jpeg" && mediaType != "image/png" {
 		respondWithError(w, http.StatusBadRequest, "Thumbnails must be in .jpeg or .png format", errors.New("incorrect file format"))
 		return
 	}
