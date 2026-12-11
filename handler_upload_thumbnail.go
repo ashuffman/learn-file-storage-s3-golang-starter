@@ -1,10 +1,14 @@
 package main
 
 import (
-	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/bootdotdev/learn-file-storage-s3-golang-starter/internal/auth"
 	"github.com/google/uuid"
@@ -33,7 +37,15 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 	fmt.Println("uploading thumbnail for video", videoID, "by user", userID)
 
 	// TODO: implement the upload here
-	const thumbnailsURLPrefix = "http://localhost:8091/api/thumbnails/"
+	video, err := cfg.db.GetVideo(videoID)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't retrieve video", err)
+		return
+	} else if video.CreateVideoParams.UserID != userID {
+		respondWithError(w, http.StatusForbidden, "Not authorized to upload to specfied account", errors.New("user does not own this video"))
+		return
+	}
+
 	const maxMemory = 10 << 20
 	err = r.ParseMultipartForm(maxMemory)
 	if err != nil {
@@ -41,36 +53,46 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	file, fileHeader, err := r.FormFile("thumbnail")
+	srcFile, fileHeader, err := r.FormFile("thumbnail")
 	if err != nil {
 		respondWithError(w, http.StatusBadRequest, "Couldn't retrieve file", err)
 		return
 	}
-	defer file.Close()
+	defer srcFile.Close()
 
-	mediaType := fileHeader.Header.Get("Content-Type")
-	imageBytes, err := io.ReadAll(file)
+	mediaType, _, err := mime.ParseMediaType(fileHeader.Header.Get("Content-Type"))
 	if err != nil {
-		respondWithError(w, http.StatusInternalServerError, "Error reading file", err)
+		respondWithError(w, http.StatusBadRequest, "Couldn't parse media type", err)
 		return
-	}
-	imageString := base64.StdEncoding.EncodeToString(imageBytes)
-
-	video, err := cfg.db.GetVideo(videoID)
-	if err != nil {
-		respondWithError(w, http.StatusInternalServerError, "Couldn't retrieve video", err)
-		return
-	} else if video.CreateVideoParams.UserID != userID {
-		respondWithError(w, http.StatusUnauthorized, "Not authorized to upload to specfied account", err)
+	} else if mediaType != "image/jpeg" || mediaType != "image/png" {
+		respondWithError(w, http.StatusBadRequest, "Thumbnails must be in .jpeg or .png format", errors.New("incorrect file format"))
 		return
 	}
 
-	thumbnailURL := fmt.Sprintf("data:%v;base64,%v", mediaType, imageString)
+	fileExtension := strings.Split(mediaType, "/")[1]
+	fileName := fmt.Sprintf("%v.%v", videoIDString, fileExtension)
+	filePath := filepath.Join(cfg.assetsRoot, fileName)
+
+	dstFile, err := os.Create(filePath)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Unable to create file on disk", err)
+		return
+	}
+	defer dstFile.Close()
+
+	_, err = io.Copy(dstFile, srcFile)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Failed to save file", err)
+		return
+	}
+
+	thumbnailURL := fmt.Sprintf("http://localhost:%v/assets/%v", cfg.port, fileName)
 	video.ThumbnailURL = &thumbnailURL
 
 	err = cfg.db.UpdateVideo(video)
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Couldn't update video", err)
+		return
 	}
 
 	respondWithJSON(w, http.StatusOK, video)
