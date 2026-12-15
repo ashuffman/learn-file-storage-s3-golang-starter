@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -69,8 +71,14 @@ func (cfg *apiConfig) handlerUploadThumbnail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	b := make([]byte, 32)
+	if _, err = rand.Read(b); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Failed to save file", err)
+	}
+	fileID := base64.RawURLEncoding.EncodeToString(b)
+
 	fileExtension := strings.Split(mediaType, "/")[1]
-	fileName := fmt.Sprintf("%v.%v", videoIDString, fileExtension)
+	fileName := fmt.Sprintf("%v.%v", fileID, fileExtension)
 	filePath := filepath.Join(cfg.assetsRoot, fileName)
 
 	dstFile, err := os.Create(filePath)
