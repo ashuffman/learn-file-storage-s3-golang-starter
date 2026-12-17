@@ -80,6 +80,19 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 
 	tempFile.Seek(0, io.SeekStart)
 
+	faststartFilePath, err := processVideoForFastStart(tempFile.Name())
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Failed to process file for faststart", err)
+		return
+	}
+
+	faststartFile, err := os.Open(faststartFilePath)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Failed to open file", err)
+	}
+	defer os.Remove(faststartFile.Name())
+	defer faststartFile.Close()
+
 	b := make([]byte, 32)
 	if _, err = rand.Read(b); err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Failed to save file", err)
@@ -92,7 +105,7 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 	params := s3.PutObjectInput{
 		Bucket:      &cfg.s3Bucket,
 		Key:         &fileKey,
-		Body:        tempFile,
+		Body:        faststartFile,
 		ContentType: &mediaType,
 	}
 
@@ -153,4 +166,17 @@ func aspectRatio(width, height int) string {
 	} else {
 		return "other"
 	}
+}
+
+func processVideoForFastStart(filePath string) (string, error) {
+	output := filePath + ".processing"
+
+	cmd := exec.Command("ffmpeg", "-i", filePath, "-c", "copy", "-movflags", "faststart", "-f", "mp4", output)
+
+	err := cmd.Run()
+	if err != nil {
+		return "", err
+	}
+
+	return output, nil
 }
