@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -73,6 +76,8 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	ratio, err := getVideoAspectRatio(tempFile.Name())
+
 	tempFile.Seek(0, io.SeekStart)
 
 	b := make([]byte, 32)
@@ -82,7 +87,7 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 	}
 	fileID := base64.RawURLEncoding.EncodeToString(b)
 	fileExtension := strings.Split(mediaType, "/")[1]
-	fileKey := fmt.Sprintf("%v.%v", fileID, fileExtension)
+	fileKey := fmt.Sprintf("%v/%v.%v", ratio, fileID, fileExtension)
 
 	params := s3.PutObjectInput{
 		Bucket:      &cfg.s3Bucket,
@@ -97,4 +102,55 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 	video.VideoURL = &videoURL
 	cfg.db.UpdateVideo(video)
 
+}
+
+func getVideoAspectRatio(filePath string) (string, error) {
+	type metatdata struct {
+		Streams []struct {
+			Width  int `json:"width"`
+			Height int `json:"height"`
+		}
+	}
+
+	cmd := exec.Command("ffprobe", "-v", "error", "-print_format", "json", "-show_streams", filePath)
+	buffer := bytes.Buffer{}
+	cmd.Stdout = &buffer
+	err := cmd.Run()
+	if err != nil {
+		return "", err
+	}
+
+	dimensions := metatdata{}
+	if err := json.Unmarshal(buffer.Bytes(), &dimensions); err != nil {
+		return "", err
+	}
+
+	switch aspectRatio(dimensions.Streams[0].Width, dimensions.Streams[0].Height) {
+	case "16:9":
+		return "landscape", nil
+	case "9:16":
+		return "portrait", nil
+	default:
+		return "other", nil
+	}
+}
+
+func aspectRatio(width, height int) string {
+	if width > height {
+		divisor := width / 16
+		if height/divisor == 9 {
+			return "16:9"
+		} else {
+			return "other"
+		}
+	} else if height > width {
+		divisor := height / 16
+		if width/divisor == 9 {
+			return "9:16"
+		} else {
+			return "other"
+		}
+	} else {
+		return "other"
+	}
 }
